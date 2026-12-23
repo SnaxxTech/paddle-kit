@@ -179,12 +179,12 @@ describe('preset: credit packs through paddle-kit/fulfil (README lib/credits.ts,
     return { pg, pay, adjust, balance };
   }
 
-  it('grants by quantity once, queues one receipt; buy 5, spend 3, refund, reverse = 2; a refund first grants nothing', async () => {
+  it('grants by quantity once, queues one email; buy 5, spend 3, refund, reverse = 2; a refund first grants nothing', async () => {
     const t = await setup();
     await t.pay('txn_1', 2);
     await t.pay('txn_1', 2);
     expect(await t.balance()).toBe(10);
-    expect((await t.pg.query('SELECT id FROM paddle_outbox')).rows).toEqual([{ id: 'txn_1:receipt' }]);
+    expect((await t.pg.query('SELECT id FROM paddle_outbox')).rows).toEqual([{ id: 'txn_1:delivery' }]);
     await t.pg.query(`UPDATE accounts SET credits = 7 WHERE user_id = 'u1'`); // 3 of 10 spent
     await t.adjust('adj_r', 'txn_1', 'refund', 'approved');
     expect(await t.balance()).toBe(0);

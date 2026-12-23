@@ -21,9 +21,10 @@ export const { billing, config, problems, enforce, products, transport } = billi
     if (!config?.apiKey) throw new Error('PADDLE_API_KEY is needed to cancel a refunded subscription');
     await cancelSubscription({ apiKey: config.apiKey, environment: config.environment, fetch: transport?.fetch }, adj.subscriptionId);
   },
-  // Health turns red before a customer notices: the API key's permissions (subscription.write for the cancel above),
-  // the migrations, CRON_SECRET.
-  readiness: { cronSecret: process.env.CRON_SECRET, permissions: ['subscription.write'] },
+  // Health turns red before a customer notices: the migrations, CRON_SECRET, and the API key's permissions for the
+  // cancel above (subscription.write), a checkout created on the server (transaction.write) and the customer portal.
+  // Add one for every other Paddle call you make; drop one only if the app never makes that call.
+  readiness: { cronSecret: process.env.CRON_SECRET, permissions: ['subscription.write', 'transaction.write', 'customer_portal_session.write'] },
   // The error may hold a secret (a connection string, a provider key): the log gets its name; send the whole error
   // to your error tracker here if you have one.
   onError: (error, ctx) => console.error('paddle-kit failure', ctx, (error as Error)?.name ?? 'Error'),

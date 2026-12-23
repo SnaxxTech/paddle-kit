@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-No runtime behaviour changes: documentation, source comments and a development dependency.
+No change to the package's own behaviour: the starters in `examples/`, documentation, source comments and a development
+dependency.
 
 ### Security (documentation)
 - **A server-created checkout is not locked.** The README and `createCheckoutTransaction`'s comment said that with a
@@ -22,7 +23,29 @@ No runtime behaviour changes: documentation, source comments and a development d
 - **Corrected in `docs/setup.md`:** the `BILLING_ENFORCE` row said enforcement is on only for the value `1`. Since
   v0.9.2 it is also on when the value is unset and `PADDLE_ENV=production`.
 
+- **The agent skill is rewritten around the starters.** It had agents write grants, refunds, an outbox and a recovery
+  cron by hand, which the starters already ship. Three things in it were wrong or missing: its cron (`reconcile` and
+  `reconcilePayments`) left `paddle-kit-doctor` red, it said `BILLING_ENFORCE` is off by default (it is on in
+  production), and it did not say that a refunded subscription has to be cancelled. It now says "copy the matching
+  starter" and keeps the decisions, the joins to the app and the proof.
+  Trial, 2026-12-23: two fresh agents each added billing to a small Next.js app on PGlite, one a workspace subscription
+  with a 14-day free period, one credit packs on a balance the app already had. Each app passed 10 of 10 checks written
+  before the trial, run as signed webhooks against its routes with Paddle faked (free period, who pays, refunds in any
+  order, replays, another app's events, recovery and health, catalog prices), plus its own tests, the type check and a
+  build with no billing variables. The agents' reports then added the API key permissions, the double-subscription
+  check, daily crons on Vercel's Hobby plan and Paddle's own receipt email; those additions were not tried again. Not
+  covered: real Paddle, and a comparison with the old skill or with no skill.
+
 ### Fixed
+- **The starters' health was green with an API key that cannot sell.** `readiness.permissions` now names what checkout
+  and the portal need (`transaction.write`, and `customer_portal_session.write` for the subscription starter), so health
+  and `paddle-kit-doctor` are red before a buyer meets the error. An app that copied a starter earlier adds them by hand:
+  see [UPGRADING.md](UPGRADING.md).
+- **The unlock and credits starters sent a second receipt.** Paddle emails the buyer a receipt by itself. The starters'
+  email is now the app's own ("what you got"): `sendDeliveryEmail`, outbox kind `delivery`.
+- **Hourly crons on Vercel's Hobby plan.** The README and `examples/README.md` said that Hobby runs a cron once a day.
+  Vercel's docs (read 2026-12-23) say that an hourly schedule fails the deployment there. They now say to set both crons
+  to once a day. The starters stay hourly.
 - **`npm ci` with `legacy-peer-deps=true` left the tests unable to start** ("Cannot find package 'vite'"): `vite` was
   only a peer of vitest. It is now a dev dependency.
 

@@ -19,6 +19,10 @@ Two server-only calls (they need `PADDLE_API_KEY`; never import `paddle-kit/serv
 `api` is `{ apiKey, environment, fetch? }`; pass `billing.config.paddleFetch` (set by `billingFromEnv`) as `fetch`.
 Errors are `PaddleError` with the HTTP `status` and Paddle's error code, never the key.
 
+The key needs `transaction.write` for the checkout and `customer_portal_session.write` for the portal. Name them in
+`readiness: { permissions: [...] }`, as the starters do: health and `paddle-kit-doctor` are then red when the key lacks
+one, instead of green while every checkout fails.
+
 `app/billing/actions.ts`
 
 ```ts
@@ -231,11 +235,13 @@ What the app can add (found by the first real consumer, Slop Remover's Full Scan
 - `createFulfilment(db, actions, { onReview })` is called once for each new review (in the same transaction), so the
   app's own alerting sees them. A payment that arrived after its refund raises a `held_payment` review.
 
-Side effects (a receipt email, a job) go to the **outbox** in the same transaction: `enqueue(q, { id, kind, payload })`
+Side effects (an email, a job) go to the **outbox** in the same transaction: `enqueue(q, { id, kind, payload })`
 with `id` as the idempotency key, so they are sent only if the payment's changes commit, and once. `drainOutbox(query,
 handlers)` sends due items at least once (retries 1 min, 2, 4, … 6 h). **Handlers must be idempotent on `item.id`**
 (pass it as the idempotency key of the email or API call): a crash after sending, or a handler that runs past
-`leaseSeconds`, sends the item again. Since v0.8.7 the drain claims one item at a time, counts each claim as an
+`leaseSeconds`, sends the item again. Paddle emails the buyer a receipt by itself
+([Paddle help](https://www.paddle.com/help/manage/your-customers/which-emails-will-customers-receive-on-paddle-billing),
+read 2026-12-23), so an email of yours says what the app delivered. Since v0.8.7 the drain claims one item at a time, counts each claim as an
 attempt, and a worker whose lease was taken over cannot change the new run's retry state (`lost` in the result); a
 finished send is always marked sent. Call it right after the payment commits (as the starters do), and
 from an hourly route as the backstop, `createOutboxRoute({ cronSecret, drain })` (since v0.9.0; `drainOutbox`'s `budgetMs`,
@@ -269,7 +275,7 @@ export function creditPack(packPriceId: string, creditsPerUnit = 5) {
         'INSERT INTO accounts (user_id, credits) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET credits = accounts.credits + $2',
         [f.userId, f.grants.credits],
       );
-      await enqueue(q, { id: `${f.transactionId}:receipt`, kind: 'receipt', payload: { userId: f.userId, credits: f.grants.credits } });
+      await enqueue(q, { id: `${f.transactionId}:delivery`, kind: 'delivery', payload: { userId: f.userId, credits: f.grants.credits } });
     },
     async revoke(q, f) {
       // Take back what is left of this pack; the balance is shared by the user's packs, so lock its row.
@@ -293,7 +299,7 @@ checks migration 005, and drain the outbox from the recovery cron:
 ```ts
 export const { GET } = createRecoveryRoute({
   billing, problems, apiKey: config?.apiKey, cronSecret: process.env.CRON_SECRET,
-  drainOutbox: () => drainOutbox((text, params) => pool.query(text, params), { receipt: (p) => sendReceiptEmail(p) }),
+  drainOutbox: () => drainOutbox((text, params) => pool.query(text, params), { delivery: (p) => sendDeliveryEmail(p) }),
 });
 ```
 

@@ -2,6 +2,17 @@
 
 A section named here as "README, …" is in the README or in one of the files it lists under Documentation (`docs/`).
 
+## Unreleased (from 0.9.3)
+
+The package behaves as before; these are for an app that copied a starter from `examples/`.
+
+1. **Add the checkout permissions to `lib/billing.ts`**, or health stays green while every checkout fails:
+   `readiness: { …, permissions: ['transaction.write'] }`. A subscription app uses
+   `['subscription.write', 'transaction.write', 'customer_portal_session.write']`. Name only the calls the app makes.
+   Give the API key the same permissions first, because health turns red for a missing one.
+2. **Unlock and credits apps:** Paddle emails the buyer a receipt by itself. If yours says the same, change its text or
+   stop queueing it. Keep the outbox kind `receipt` in a live app: a row that waits under a renamed kind has no handler.
+
 ## 0.9.3 (from 0.9.2)
 
 **If you copied the subscription starter's `onAdjustment` (cancel on refund):** take the new one. It must return unless

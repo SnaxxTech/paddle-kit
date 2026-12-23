@@ -16,10 +16,12 @@ Defaults you may change:
   transaction (`fromPostgresJsPerCall`, chosen by itself), because a socket cannot cross requests there. Put Hyperdrive
   in front of Neon and set `DATABASE_URL` to its connection string. For pg or the Neon Pool use `fromPg`, for PGlite
   `fromPglite`.
-- **Receipts** go out right after the payment commits (`lib/outbox.ts`); the outbox route is an **hourly** backstop.
-- **Crons** (`vercel.json`): recovery and outbox, both hourly at minute 0, so they share one database wake-up (Vercel
-  Pro; the Hobby plan runs crons once a day, which is still enough). Never more often than hourly on a free-tier database:
+- **The app's own email** goes out right after the payment commits (`lib/outbox.ts`); the outbox route is an **hourly**
+  backstop. Paddle emails the receipt itself, so this one says what the app delivered.
+- **Crons** (`vercel.json`): recovery and outbox, both hourly at minute 0, so they share one database wake-up. That
+  needs Vercel Pro. **On the Hobby plan an hourly cron fails the deployment**: set both to once a day, for example
+  `0 4 * * *`, which is still enough. Never more often than hourly on a free-tier database:
   on Neon's free plan a 5-minute cron uses about 182 CU-hours a month against 100 included, and the database is
   suspended until the next month (main README, "Free-tier databases").
-- **`lib/email.ts`** logs the receipt: put your email provider's call there, keyed on `item.id`.
+- **`lib/email.ts`** only logs: put your email provider's call there, keyed on `item.id`.
 - Imports are relative, so a folder works without a path alias.

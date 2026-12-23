@@ -14,7 +14,7 @@ export function creditActions(productOf: (priceId: string) => string | null): Fu
     },
     async grant(q, f) {
       await q.query('INSERT INTO credit_accounts (user_id, credits) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET credits = credit_accounts.credits + $2', [f.userId, f.grants.credits]);
-      await enqueue(q, { id: `${f.transactionId}:receipt`, kind: 'receipt', payload: { userId: f.userId } });
+      await enqueue(q, { id: `${f.transactionId}:delivery`, kind: 'delivery', payload: { userId: f.userId } });
     },
     // Credits already spent are gone: take what is left, and return it so a reversal gives back exactly that.
     async revoke(q, f) {
