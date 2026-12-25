@@ -8,7 +8,7 @@ deployed app.
 
 ## Status
 
-- Version 0.9.3.
+- Version 0.9.4.
 - Tested with real checkouts and refunds in the Paddle sandbox, and with the test suite: in-process tests, plus real
   Postgres (16 in CI, 17 on our computers) and real workerd (the Cloudflare Workers runtime).
 - **Not yet used with live money.**

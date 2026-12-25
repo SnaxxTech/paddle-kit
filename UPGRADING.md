@@ -2,7 +2,7 @@
 
 A section named here as "README, …" is in the README or in one of the files it lists under Documentation (`docs/`).
 
-## Unreleased (from 0.9.3)
+## 0.9.4 (from 0.9.3)
 
 1. **If you copied the subscription starter's `onAdjustment` (cancel on refund): take the new one before the next
    recovery run on an empty or restored database.** The old one also cancels a subscription over a refund from months

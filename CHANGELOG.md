@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.4 (2026-12-25)
 
 Three billing bugs found in an audit on 2026-12-25, each with a test that failed first. The rest is the starters in
 `examples/`, documentation, source comments and a development dependency.
