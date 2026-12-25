@@ -12,8 +12,8 @@ export type { FetchLike };
 
 /**
  * Resume support for `recoverBilling` (since v0.8.7): start at `cursor` (a saved next-page path) and `save` the next
- * page's path after each page. After a page with a failed or invalid item, `fail` is called and nothing more is saved,
- * so the next run starts again at that page and retries it (replays of the items that worked are duplicates).
+ * page's path after each page. After a page with a failed or invalid item, `fail` is called before that page's `save`:
+ * remember it, because the pages that follow no longer show that the window has something left to retry.
  */
 export interface Pager {
   cursor: string | null;
@@ -276,6 +276,13 @@ export async function reconcilePayments(
   return { transactions, adjustments };
 }
 
+/**
+ * Ends a saved page path when an item failed earlier in the same window, so a later run that completes the window does
+ * not move the checkpoint past it. A URL fragment in the `cursor` column rather than a column of its own: every app
+ * would have to run a migration for that, and a fragment is never sent to Paddle.
+ */
+const FAILED_EARLIER = '#failed';
+
 export interface RecoveryOptions {
   apiKey: string;
   fetch?: FetchLike;
@@ -302,6 +309,8 @@ export interface IncompleteDetail {
   events: { applied: number; failed: number };
   remainingPending: number;
   ownership?: { priceIds: number; productIds: number };
+  /** An earlier run of the same window had a failed or invalid item: the counts here do not include it. */
+  failedEarlier?: true;
 }
 
 export type RecoveryResult =
@@ -316,6 +325,7 @@ export type RecoveryResult =
 /**
  * Durable self-repair: reclaim an expired job lease, replay unfinished original events, repair snapshots/payments,
  * and advance the checkpoint only after ALL work succeeds. Partial work is safe to retry through the same ledger.
+ * An item that keeps failing holds the checkpoint, never the rest: each new window starts at the checkpoint and ends now.
  * Use one runner from an authenticated cron. This does not create a scheduler or retry irreversible app side effects.
  */
 export async function recoverBilling(billing: Billing, opts: RecoveryOptions): Promise<RecoveryResult> {
@@ -361,15 +371,18 @@ export async function recoverBilling(billing: Billing, opts: RecoveryOptions): P
     const since = resume ? new Date(resume.from)
       : new Date(Math.max(initial.getTime(), state?.checkpointAt ? Date.parse(state.checkpointAt) - overlapMs : initial.getTime()));
     const until = resume ? new Date(resume.to) : startedAt;
-    let held = false; // a page had a failed item: progress stays at it, so the next run retries it
-    const save = async (phase: RecoveryProgress['phase'], cursor: string | null) => {
+    const failedEarlier = resume?.cursor?.endsWith(FAILED_EARLIER) ?? false;
+    const cursor = failedEarlier ? resume!.cursor!.slice(0, -FAILED_EARLIER.length) || null : resume?.cursor ?? null;
+    let failed = failedEarlier;
+    const save = async (phase: RecoveryProgress['phase'], next: string | null) => {
       controller.signal.throwIfAborted();
-      if (held || !store.saveRecoveryProgress) return;
-      const ok = await store.saveRecoveryProgress({ name, runId, progress: { from: since.toISOString(), to: until.toISOString(), phase, cursor } });
+      if (!store.saveRecoveryProgress) return;
+      const ok = await store.saveRecoveryProgress({ name, runId, progress: { from: since.toISOString(), to: until.toISOString(), phase,
+        cursor: failed ? `${next ?? ''}${FAILED_EARLIER}` : next } });
       if (!ok) throw new Error('recovery lease lost');
     };
-    const fail = () => { held = true; };
-    await save(resume?.phase ?? 'subscriptions', resume?.cursor ?? null);
+    const fail = () => { failed = true; };
+    await save(resume?.phase ?? 'subscriptions', cursor);
     const api = apiFor(billing, { ...opts, signal: controller.signal });
     const process = processorOf(billing);
     if (!process) throw new Error('paddle-kit: recovery needs a billing made by createBilling');
@@ -399,19 +412,22 @@ export async function recoverBilling(billing: Billing, opts: RecoveryOptions): P
     }
     const common = { apiKey: opts.apiKey, fetch: opts.fetch, signal: controller.signal };
     const subscriptions = !resume || resume.phase === 'subscriptions'
-      ? await reconcile(billing, { ...common, since, until, pager: { cursor: resume?.cursor ?? null, save: (n) => save(n ? 'subscriptions' : 'transactions', n), fail } })
+      ? await reconcile(billing, { ...common, since, until, pager: { cursor, save: (n) => save(n ? 'subscriptions' : 'transactions', n), fail } })
       : { scanned: 0, applied: 0, notOurs: 0, invalid: 0 };
     const paymentsAt: { phase: 'transactions' | 'adjustments'; cursor: string | null } = resume && resume.phase !== 'subscriptions'
-      ? { phase: resume.phase, cursor: resume.cursor } : { phase: 'transactions', cursor: null };
+      ? { phase: resume.phase, cursor } : { phase: 'transactions', cursor: null };
     const payments = await reconcilePayments(billing, { ...common, since, until, resume: { phase: paymentsAt.phase, cursor: paymentsAt.cursor, save, fail } });
     controller.signal.throwIfAborted();
     const remaining = await store.getPendingEvents({ before: new Date(startedAt.getTime() - pendingAgeMs).toISOString(), limit: 1 });
     controller.signal.throwIfAborted();
-    incomplete = noOwnedIds || subscriptions.invalid > 0 || events.failed > 0 || remaining.length > 0
+    incomplete = failedEarlier || noOwnedIds || subscriptions.invalid > 0 || events.failed > 0 || remaining.length > 0
       || payments.transactions.failed > 0 || payments.adjustments.failed > 0
       || payments.transactions.invalid > 0 || payments.adjustments.invalid > 0;
     if (incomplete) {
-      partial = { subscriptions, payments, events, remainingPending: remaining.length, ...(ownership ? { ownership } : {}) };
+      partial = { subscriptions, payments, events, remainingPending: remaining.length, ...(ownership ? { ownership } : {}), ...(failedEarlier ? { failedEarlier } : {}) };
+      // Read to its end, so nothing is left to continue. Kept, the next run would repeat this window, and a payment
+      // lost after it would never be repaired; dropped, the next window runs from the unmoved checkpoint to now.
+      await store.saveRecoveryProgress?.({ name, runId, progress: null });
       throw new Error('incomplete recovery');
     }
     // Cleared first: finishing ends the lease the clear needs. A failed finish then just starts a fresh window.

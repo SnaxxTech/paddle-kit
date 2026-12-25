@@ -17,7 +17,10 @@ let permissions = PERMISSIONS;
 
 const paddleWrites: Array<{ method: string; path: string; body: unknown }> = [];
 const canceledInPaddle = new Set<string>();
+/** What Paddle's list endpoints return, for the recovery job. */
+let inPaddle: Record<string, unknown[]> = {};
 beforeEach(() => {
+  inPaddle = {};
   permissions = PERMISSIONS;
   paddleWrites.length = 0;
   canceledInPaddle.clear();
@@ -35,6 +38,8 @@ beforeEach(() => {
     }
     const sub = /^\/subscriptions\/(sub_[a-z0-9_]+)$/.exec(u.pathname);
     if (sub && (init?.method ?? 'GET') === 'GET') return Response.json({ data: { id: sub[1], status: canceledInPaddle.has(sub[1]!) ? 'canceled' : 'active' } });
+    const list = inPaddle[u.pathname];
+    if (list && (init?.method ?? 'GET') === 'GET') return Response.json({ data: list, meta: { pagination: { has_more: false } } });
     throw new Error(`unexpected Paddle call ${init?.method ?? 'GET'} ${u.pathname}`);
   });
 });
@@ -129,6 +134,29 @@ describe.skipIf(!live)('starters, run as written', () => {
       data: { ...event.data, status: 'canceled', updated_at: new Date(Date.now() + 1000).toISOString() } };
     expect((await app.send(canceled)).status).toBe(200);
     expect(await canUse('u_sub', 'pro')).toBe(false);
+  });
+
+  it('subscription: the first recovery on an empty database cancels a refunded subscription, unless it was paid again since', async () => {
+    const app = await boot('subscription', { pro: 'pri_pro' });
+    const day = (d: number) => new Date(Date.now() - d * 86_400_000).toISOString();
+    const base = loadFixture('subscription.created').data;
+    const items = base.items.map((i: any) => ({ ...i, price: { ...i.price, id: 'pri_pro' } }));
+    const sub = (id: string, status: string) => ({ ...base, id, status, items, custom_data: { userId: `u_${id}` }, updated_at: day(10),
+      current_billing_period: { starts_at: day(10), ends_at: day(-20) } });
+    const refunded = (id: string, daysAgo: number) => ({ ...loadFixture('adjustment.created').data, id: `adj_${id}`, transaction_id: `txn_${id}`, subscription_id: id,
+      action: 'refund', type: 'full', status: 'approved', created_at: day(daysAgo), updated_at: day(daysAgo) });
+    const paid = loadFixture('transaction.completed').data;
+    const subs = [sub('sub_renewed', 'active'), sub('sub_refunded', 'active'), sub('sub_unpaid', 'past_due')];
+    inPaddle = {
+      '/subscriptions': subs,
+      '/transactions': subs.map((x) => ({ ...paid, id: `txn_${x.id}`, subscription_id: x.id, items: [{ ...paid.items[0], price: { ...paid.items[0].price, id: 'pri_pro' } }], updated_at: day(300) })),
+      // Refunded months ago and renewed since; refunded in the current period; refunded, then the renewal failed.
+      '/adjustments': [refunded('sub_renewed', 200), refunded('sub_refunded', 3), refunded('sub_unpaid', 40)],
+    };
+    const res = await app.cron('app/api/cron/billing-recovery/route');
+    expect(await res.json()).toMatchObject({ status: 'done', payments: { adjustments: { scanned: 3, applied: 3 } } });
+    expect(paddleWrites.map((w) => w.path).sort()).toEqual(['/subscriptions/sub_refunded/cancel', '/subscriptions/sub_unpaid/cancel']);
+    expect(await (await app.load('lib/policy')).canUse('u_sub_renewed', 'pro')).toBe(true);
   });
 
   it('unlock: payment unlocks once and sends its email during the webhook, a refund locks it, a second payment is a review', async () => {

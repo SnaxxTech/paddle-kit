@@ -4,13 +4,24 @@ A section named here as "README, …" is in the README or in one of the files it
 
 ## Unreleased (from 0.9.3)
 
-The package behaves as before; these are for an app that copied a starter from `examples/`.
+1. **If you copied the subscription starter's `onAdjustment` (cancel on refund): take the new one before the next
+   recovery run on an empty or restored database.** The old one also cancels a subscription over a refund from months
+   ago that the customer has paid after.
+2. **Enforcement is on in more cases.** With `BILLING_ENFORCE` unset, a broken config now refuses paid features unless
+   billing is not set up at all or is plainly a sandbox (`PADDLE_ENV` unset or exactly `sandbox`, and no live
+   credential). Before, `PADDLE_ENV=Production`, `prod` or a trailing space gave them away. An app that copied the check
+   instead of using `enforce` from `billingFromEnv` changes its copy.
+3. **Recovery:** nothing to run. An app whose recovery is stuck on a failing item catches up by itself: the first
+   run ends the old window, the next one reads up to now.
+   The failing item still keeps the job red until it is fixed.
 
-1. **Add the checkout permissions to `lib/billing.ts`**, or health stays green while every checkout fails:
+The rest is for an app that copied a starter from `examples/`.
+
+4. **Add the checkout permissions to `lib/billing.ts`**, or health stays green while every checkout fails:
    `readiness: { …, permissions: ['transaction.write'] }`. A subscription app uses
    `['subscription.write', 'transaction.write', 'customer_portal_session.write']`. Name only the calls the app makes.
    Give the API key the same permissions first, because health turns red for a missing one.
-2. **Unlock and credits apps:** Paddle emails the buyer a receipt by itself. If yours says the same, change its text or
+5. **Unlock and credits apps:** Paddle emails the buyer a receipt by itself. If yours says the same, change its text or
    stop queueing it. Keep the outbox kind `receipt` in a live app: a row that waits under a renamed kind has no handler.
 
 ## 0.9.3 (from 0.9.2)

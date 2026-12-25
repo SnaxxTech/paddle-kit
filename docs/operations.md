@@ -40,8 +40,11 @@ unfinished original events through Paddle's documented time/type-filtered event 
 payments/adjustments through the same hooks/claims as webhooks. The checkpoint advances only after every phase succeeds.
 Since v0.8.7 (migration 006) a run reads page by page and saves its window (`from`, a fixed `to`), phase and next page
 after each page: a run cut off by its budget is continued by the next one instead of starting over, and the checkpoint
-becomes the window's `to`. A page with a failed item stops the saving, so the next run retries from that page. Saved
-progress is kept until the window completes, however long that takes (since v0.9.2).
+becomes the window's `to`. Saved progress is kept until the window completes, however long that takes (since v0.9.2).
+An item that fails does not stop the reading: the run goes on to the end of the window, stays `incomplete` and keeps the
+checkpoint, and the next run starts a new window from that checkpoint to now. So the item is retried, and a payment lost
+after it is still repaired. Until the item is fixed each window is longer than the last, so act on a red doctor.
+`failedEarlier: true` in a result means that the failure was in an earlier run of the same window, not in its counts.
 A partial result, malformed page, page limit, timeout, or remaining eligible unfinished event keeps recovery failed.
 Hook side effects remain at least once and must be idempotent. Timed-out work is aborted where the driver supports it;
 non-cancellable in-flight writes may finish, so recovery never promises exactly-once execution.

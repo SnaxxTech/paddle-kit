@@ -14,10 +14,14 @@ export const { billing, config, problems, enforce, products, transport } = billi
   // throws, so the webhook fails and Paddle sends it again; an already canceled one is left alone.
   // Only this app's own subscription: on a shared seller account every app receives every app's adjustments, and the
   // shared API key could cancel a sibling app's customer. Ours = known to the kit and in this app's mirror.
+  // Not when the customer has paid again since: a first recovery replays refunds from months ago, and the subscription
+  // that outlived one is a paying customer. (A renewal that failed starts a period too, but then it is not `active`.)
   onAdjustment: async (adj, ctx) => {
     if (!adj.subscriptionId || adjustmentEffect(adj) !== 'revoke' || !ctx.known) return;
     const sub = await ctx.store.getSubscription(adj.subscriptionId);
     if (!sub || sub.status === 'canceled') return;
+    const paidFrom = (sub.raw as { current_billing_period?: { starts_at?: string } | null } | null)?.current_billing_period?.starts_at;
+    if (sub.status === 'active' && paidFrom && Date.parse(paidFrom) > Date.parse(adj.occurredAt)) return;
     if (!config?.apiKey) throw new Error('PADDLE_API_KEY is needed to cancel a refunded subscription');
     await cancelSubscription({ apiKey: config.apiKey, environment: config.environment, fetch: transport?.fetch }, adj.subscriptionId);
   },

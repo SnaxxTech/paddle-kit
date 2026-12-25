@@ -386,6 +386,33 @@ describe('readBillingEnv', () => {
       expect(billingFromEnv({ ...valid, BILLING_ENFORCE: '1' }, { ...OPTS, store: memoryStore() }).enforce).toBe(true);
     });
 
+    // The gate of every starter is `if (!billing) return !enforce`: a broken env with enforce false gives paid features away.
+    const live = { ...valid, PADDLE_ENV: 'production', NEXT_PUBLIC_PADDLE_CLIENT_TOKEN: 'live_TOKEN_distinct_55' };
+    it.each([
+      ['a capital letter', { ...live, PADDLE_ENV: 'Production' }],
+      ['a short form', { ...live, PADDLE_ENV: 'prod' }],
+      ['another word', { ...live, PADDLE_ENV: 'live' }],
+      ['a trailing space', { ...live, PADDLE_ENV: 'production ' }],
+      ['a typo and nothing else set', { PADDLE_ENV: 'prodution' }],
+      ['unset, with a live client token', { ...live, PADDLE_ENV: undefined }],
+      ['unset, with a live API key', { ...valid, PADDLE_ENV: undefined, PADDLE_API_KEY: 'pdl_live_apikey_x' }],
+      ['sandbox, with a live client token', { ...live, PADDLE_ENV: 'sandbox' }],
+    ])('a PADDLE_ENV that breaks billing never makes paid features free: %s', (_, env) => {
+      const r = billingFromEnv(env, { ...OPTS, store: memoryStore() });
+      expect([r.billing, r.enforce]).toEqual([null, true]);
+      expect(r.problems.join()).toMatch(/PADDLE_ENV/);
+      expect(billingFromEnv({ ...env, BILLING_ENFORCE: '0' }, { ...OPTS, store: memoryStore() }).enforce).toBe(false); // the owner's explicit opt-out
+    });
+
+    it.each([
+      ['nothing set (a build, a fresh clone)', {}],
+      ['a live API key and nothing else (scripts)', { PADDLE_API_KEY: 'pdl_live_apikey_x' }],
+      ['a broken sandbox', { ...valid, PADDLE_PRICES: 'not json' }],
+      ['a broken sandbox without PADDLE_ENV', { ...valid, PADDLE_ENV: undefined, PADDLE_PRICES: 'not json' }],
+    ])('enforcement stays off outside production: %s', (_, env) => {
+      expect(billingFromEnv(env, { ...OPTS, store: memoryStore() }).enforce).toBe(false);
+    });
+
     it('valid env: every secret, the health token, owns and entitlements built from the price ids', async () => {
       const store = memoryStore();
       const env = { ...valid, PADDLE_NOTIFICATION_WEBHOOK_SECRET: `pdl_ntfset_old,${SECRET}`, PADDLE_HEALTH_TOKEN: 'tok', PADDLE_PRICES: JSON.stringify({ team: { monthly: 'pri_01gsz8x8sawmvhz1pv30nge1ke', yearly: 'pri_y' }, pack: 'pri_p' }) };

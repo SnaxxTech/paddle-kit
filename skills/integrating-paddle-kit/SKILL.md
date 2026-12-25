@@ -31,7 +31,7 @@ Read the app first: auth and roles, database client, migrations, crons, any exis
 | What is gated | Each paid action, on the server, through `canUse` (for `credits`: through the spend, which fails on an empty balance); refuse with `402` and a message. Someone who has not paid can still sign in and out, recover a password, read their data and pay. |
 | Free period | Who uses it free, and until when (a time with a timezone). Accounts that exist at launch count from the launch, not from sign-up. Someone who pays during it is charged at once: the catalog CLI makes prices with no trial of their own. |
 | Failed renewal | The kit keeps access for 7 days (`pastDueGraceDays`). |
-| Refunds | In the starters a full refund or a chargeback ends access at once. A partial refund changes nothing by itself (`unlock` and `credits` record a review, and health is red until a person clears it with `resolveReview`). The owner confirms this or changes it. |
+| Refunds | In the starters a full refund or a chargeback ends access at once (a subscription that was paid again since the refund is left alone: a first recovery replays old ones). A partial refund changes nothing by itself (`unlock` and `credits` record a review, and health is red until a person clears it with `resolveReview`). The owner confirms this or changes it. |
 
 ## 3. Join it to the app
 

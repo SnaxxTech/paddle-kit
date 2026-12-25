@@ -128,7 +128,7 @@ What `billingFromEnv` now does by default:
 
 - **Resilient Paddle calls.** One `createPaddleTransport()` per app and environment (returned as `transport`, and set as `billing.config.paddleFetch`). Price lookups, `reconcile`, `reconcilePayments` and `recoverBilling` use it unless a call passes its own `fetch`: bounded GET retries with backoff and jitter, `Retry-After`, a circuit breaker, no automatic retry of a mutation.
 - **Explicit, historical ownership.** With `PADDLE_PRICES` set (subscription apps: `entitlements` needs the ids when billing is built), `owns` is every id in it. With `resolvePrices: { app }` and no `PADDLE_PRICES` (one-time sales), `owns` is read from the store's owned ids: every price and product of the app, archived ones included, so a late payment or renewal on a retired price is still yours. The webhook path never asks Paddle. Until the recovery job has filled the ids once, events answer **503** `prices_unavailable` (Paddle retries); they are never acked as `not_ours`. On a shared seller account never leave `owns` unset: unset means "every event is mine".
-- **`enforce`** is on with `BILLING_ENFORCE=1`, off with `BILLING_ENFORCE=0`, and otherwise on when `PADDLE_ENV=production` (since v0.9.2). It is read even when the rest of the env is broken.
+- **`enforce`** is on with `BILLING_ENFORCE=1`, off with `BILLING_ENFORCE=0`, and otherwise on unless billing is not set up at all or is plainly a sandbox (`PADDLE_ENV` unset or exactly `sandbox`, and no live credential). It is read even when the rest of the env is broken, and a mistyped `PADDLE_ENV` turns it on.
 
 `app/api/paddle/route.ts`
 
@@ -158,7 +158,7 @@ export const { GET } = createRecoveryRoute({ billing, problems, apiKey: config?.
 1. keeps the owned price and product ids (`syncOwnership`, with `resolvePrices`);
 2. replays unfinished webhook events by their original ids;
 3. repairs subscriptions and payments through the same hooks and claims as webhooks;
-4. moves its checkpoint only when every step succeeded. A record it cannot judge (for example an adjustment without a valid date) makes the run `failed` / `incomplete`, with the counts in the result, and keeps the checkpoint.
+4. moves its checkpoint only when every step succeeded. A record it cannot judge (for example an adjustment without a valid date) makes the run `failed` / `incomplete`, with the counts in the result, and keeps the checkpoint. It does not stop the job: every run still repairs what was lost since.
 
 The health route reports the job under `recovery`: latest status and reason, `lastSucceededAt`, `checkpointAt` and `checkpointAgeSeconds`, next to the unresolved work (`unresolvedFailed`, `oldestPendingAt`). `paddle-kit-doctor` turns red when the job never completed or has not completed for 26 h.
 
@@ -179,9 +179,9 @@ export async function canUse(userId: string | null, feature: string): Promise<bo
 Rules for every app:
 
 - **Create the checkout on the server, and still decide on the webhook.** `createCheckoutTransaction` checks the items and sets `custom_data.userId` from your session before Paddle is called. It does not lock the checkout: Paddle.js can change the items and the custom data of an open checkout from the browser (tested in the sandbox on 2026-11-12, see [Security model](#security-model)). Grant by `tx.items` in the hook, and treat `custom_data` as untrusted.
-- **Broken config never unlocks paid operations when enforcement is on** (`canUse` above), and since v0.9.2 enforcement is on by default when `PADDLE_ENV=production` (`BILLING_ENFORCE=0` opts out). Show the problem names only on the authenticated health route.
+- **Broken config never unlocks paid operations when enforcement is on** (`canUse` above), and enforcement is on by default outside a sandbox (`BILLING_ENFORCE=0` opts out). Show the problem names only on the authenticated health route.
 - **Archive retired prices in Paddle.** Paddle.js can open a checkout for any active price, whatever your server allows; the `retired_prices` health check (v0.9.2) is red while a retired price is still active.
-- **A full refund or a chargeback of a subscription payment does not cancel it in Paddle.** The subscription starter cancels it at once (`cancelSubscription`, v0.9.2). If you do the same, cancel **only your own** subscription: return unless `ctx.known` and your mirror has it (v0.9.3), because on a shared seller account you receive every app's adjustments.
+- **A full refund or a chargeback of a subscription payment does not cancel it in Paddle.** The subscription starter cancels it at once (`cancelSubscription`, v0.9.2). If you do the same, cancel **only your own** subscription: return unless `ctx.known` and your mirror has it (v0.9.3), because on a shared seller account you receive every app's adjustments. Return too when the subscription is `active` in a billing period that started after the adjustment: a first recovery replays refunds from months ago, and that customer has paid again since.
 - **Separate sandbox and live keys.** `PADDLE_ENV=sandbox` with `test_` / `pdl_sdbx_` credentials (Vercel Preview and Development), `PADDLE_ENV=production` with `live_` / `pdl_live_` (Vercel Production only). `readBillingEnv` refuses a mix, and `recoverBilling` refuses an API key of the other environment.
 - **Business effects deduplicate by Paddle's ids, not by event ids.** A recovery replay of a payment or refund carries a new event id (`reconcile_txn_…`, `reconcile_adj_…`), so grant on `transactionId` and keep adjustments by `adjustmentId` (see [One-time purchases and refunds](docs/payments.md#one-time-purchases-and-refunds-hooks)).
 

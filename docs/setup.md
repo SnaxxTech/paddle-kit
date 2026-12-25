@@ -91,7 +91,7 @@ npm i github:SnaxxTech/paddle-kit#v0.9.3
 | `NEXT_PUBLIC_PADDLE_CLIENT_TOKEN` | browser | `test_...` for sandbox, `live_...` for production. A token that does not agree with the environment throws in `createCheckout`. |
 | `PADDLE_PRICES` | server | A JSON price map, for example `{ "team": { "monthly": "pri_..", "yearly": "pri_.." }, "pack": "pri_.." }`. The catalog CLI writes it. `readBillingEnv` checks it. Optional when the app finds its prices by label (`resolvePrices`, since v0.7.0); then a set value is an override. |
 | `BILLING_LAUNCH_AT` | server | Optional. The launch time, in ISO format with a timezone. |
-| `BILLING_ENFORCE` | server | Optional. `1` turns enforcement on and `0` turns it off. When it is unset, enforcement is on if `PADDLE_ENV=production` (since v0.9.2). |
+| `BILLING_ENFORCE` | server | Optional. `1` turns enforcement on and `0` turns it off. When it is unset, enforcement is off only if no billing variable is set, or for a plain sandbox: `PADDLE_ENV` unset or exactly `sandbox`, and no live credential. A mistyped `PADDLE_ENV` turns it on. |
 | `PADDLE_HEALTH_TOKEN` | server | Optional. Turns on the health route (see [Monitoring](operations.md#monitoring)). |
 
 `readBillingEnv` (below) checks all of these at the same time. It names the bad variable, so that you do not get an error later.

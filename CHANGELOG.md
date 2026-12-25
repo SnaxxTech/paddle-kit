@@ -2,8 +2,23 @@
 
 ## Unreleased
 
-No change to the package's own behaviour: the starters in `examples/`, documentation, source comments and a development
-dependency.
+Three billing bugs found in an audit on 2026-12-25, each with a test that failed first. The rest is the starters in
+`examples/`, documentation, source comments and a development dependency.
+
+### Fixed (billing)
+- **One failing item stopped recovery for good.** A run with a failed item kept its saved window, so every later run
+  read that same window again and a payment lost after its end was never repaired: the customer paid and got nothing.
+  Now a run reads past the item to the end of its window, and the next one starts a new window from the unmoved
+  checkpoint to now. The item is still retried, and the job stays `incomplete` until it works. A window that takes
+  several runs remembers a failure from an earlier one (`failedEarlier` in the result). No migration.
+- **The subscription starter's first recovery cancelled paying customers.** On an empty database recovery replays every
+  refund ever made, and `onAdjustment` cancelled the subscription for each full one, also when the customer had renewed
+  since. It now leaves a subscription alone when it is `active` in a billing period that started after the refund. A
+  refund or chargeback that arrives as it happens cancels at once, as before. Copied starters: see
+  [UPGRADING.md](UPGRADING.md).
+- **A mistyped `PADDLE_ENV` made every paid feature free.** `enforce` was on only for exactly `production`, so
+  `Production`, `prod`, `live`, a trailing space, or no value next to live keys turned billing and enforcement off
+  together. With `BILLING_ENFORCE` unset it is now off only when no billing variable is set, or for a plain sandbox.
 
 ### Security (documentation)
 - **A server-created checkout is not locked.** The README and `createCheckoutTransaction`'s comment said that with a

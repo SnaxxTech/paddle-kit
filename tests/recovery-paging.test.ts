@@ -197,3 +197,94 @@ describe('recoverBilling resumes an interrupted run (third review)', () => {
     expect((await b.store.recovery!.getRecovery('sandbox'))?.checkpointAt).toBe(t1.toISOString());
   });
 });
+
+describe('an item that keeps failing never stops recovery', () => {
+  const T0 = Date.parse('2026-12-01T00:00:00Z');
+  const hour = (h: number) => new Date(T0 + h * HOUR);
+  type Tx = { id: string; updated_at: string };
+  const tx = (id: string, h: number): Tx & Record<string, unknown> => ({ id, status: 'completed', subscription_id: null, updated_at: hour(h).toISOString(), items: [{ price: { id: 'pri_ours' }, quantity: 1 }] });
+
+  /** Filters by `updated_at` like Paddle, one payment per page; a run is cut off after `pagesPerRun` payment pages. */
+  function setupRuns(txs: Tx[], pagesPerRun = Infinity) {
+    let at = 0;
+    let pages = 0;
+    const granted: string[] = [];
+    const broken = new Set<string>();
+    const read: string[] = [];
+    const store = memoryStore();
+    const billing = createBilling({
+      environment: 'sandbox', webhookSecret: 's', store, entitlements: {}, owns: { priceIds: ['pri_ours'] }, log: () => {}, now: () => hour(at),
+      onTransaction: (t) => { if (broken.has(t.transactionId)) throw new Error('injected'); granted.push(t.transactionId); },
+    });
+    const fetch: FetchLike = async (url) => {
+      const u = new URL(url);
+      const reply = (data: unknown[], next: string | null = null) => ({ ok: true, status: 200, json: async () => ({ data, meta: { pagination: { has_more: !!next, next } } }) });
+      if (u.pathname !== '/transactions') return reply([]);
+      if (++pages > pagesPerRun) throw new Error('cut off');
+      const from = Date.parse(u.searchParams.get('updated_at[GTE]')!);
+      const to = Date.parse(u.searchParams.get('updated_at[LT]')!);
+      const rows = txs.filter((t) => !(Date.parse(t.updated_at) < from || Date.parse(t.updated_at) >= to));
+      const i = Number(u.searchParams.get('after') ?? 0);
+      read.push(rows[i]?.id ?? 'none');
+      u.searchParams.set('after', String(i + 1));
+      return reply(rows.slice(i, i + 1), i + 1 < rows.length ? u.href : null);
+    };
+    const run = async (h: number) => { at = h; pages = 0; read.length = 0; return recoverBilling(billing, { apiKey: 'pdl_sdbx_k', fetch, now: () => hour(h) }); };
+    const checkpoint = async () => (await store.recovery!.getRecovery('sandbox'))?.checkpointAt ?? null;
+    return { store, granted, broken, read, run, checkpoint };
+  }
+
+  it.each(['a hook that throws for one payment', 'an event Paddle no longer has'])('%s: a payment lost later is granted, and the checkpoint waits', async (cause) => {
+    const txs = [tx('txn_early', 1.5)];
+    const r = setupRuns(txs);
+    if (cause.startsWith('a hook')) r.broken.add('txn_early');
+    expect((await r.run(1)).status).toBe('done');
+    if (!cause.startsWith('a hook')) await r.store.recordEvent({ eventId: 'evt_gone', eventType: 'transaction.completed', occurredAt: hour(1).toISOString(), receivedAt: hour(1).toISOString() });
+    expect(await r.run(2)).toMatchObject({ status: 'failed', reason: 'incomplete' });
+    txs.push(tx('txn_later', 2.5)); // its webhook never arrived
+    expect(await r.run(3)).toMatchObject({ status: 'failed', reason: 'incomplete' }); // still red: a person has to look
+    expect(r.granted).toContain('txn_later');
+    expect(await r.checkpoint()).toBe(hour(1).toISOString());
+
+    r.broken.clear();
+    await r.store.markEvent('evt_gone', 'ignored', null);
+    expect((await r.run(4)).status).toBe('done');
+    expect([...r.granted].sort()).toEqual(['txn_early', 'txn_later']);
+    expect(await r.checkpoint()).toBe(hour(4).toISOString());
+  });
+
+  it('a backlog longer than one run is read past the failing item, and the failure is not forgotten on the way', async () => {
+    // No valid time: this payment leaves no row in the ledger, so only the saved progress can remember that it failed.
+    const undated = { ...tx('txn_undated', 0.1), updated_at: 'not-a-date' };
+    const txs = [undated, tx('txn_b', 0.2), tx('txn_c', 0.3), tx('txn_d', 0.4)];
+    const r = setupRuns(txs, 2);
+    expect(await r.run(1)).toMatchObject({ status: 'failed', reason: 'recovery_error' });
+    expect(r.read).toEqual(['txn_undated', 'txn_b']);
+    txs.push(tx('txn_later', 1.5)); // its webhook never arrived, and this window ends at hour 1
+    expect(await r.run(2)).toMatchObject({ status: 'failed', reason: 'incomplete', failedEarlier: true });
+    expect(r.read).toEqual(['txn_c', 'txn_d']); // continued, not page 1 again
+    expect(await r.checkpoint()).toBeNull();
+    for (const h of [3, 4, 5]) expect((await r.run(h)).status).toBe('failed');
+    expect(r.granted).toEqual(['txn_b', 'txn_c', 'txn_d', 'txn_later']);
+    expect(await r.checkpoint()).toBeNull();
+
+    undated.updated_at = hour(0.1).toISOString();
+    let status = '';
+    for (let h = 6; h < 12 && status !== 'done'; h++) status = (await r.run(h)).status;
+    expect(status).toBe('done');
+    expect(r.granted).toContain('txn_undated');
+  });
+
+  it('an app that v0.9.3 left stuck in an old window catches up by itself', async () => {
+    const txs = [tx('txn_early', 1.5), tx('txn_later', 2.5)];
+    const r = setupRuns(txs);
+    r.broken.add('txn_early');
+    const old = { name: 'sandbox', runId: 'v093' };
+    await r.store.recovery!.claimRecovery({ ...old, startedAt: hour(2).toISOString(), leaseUntil: hour(2.1).toISOString() });
+    await r.store.recovery!.saveRecoveryProgress!({ ...old, progress: { from: hour(0).toISOString(), to: hour(2).toISOString(), phase: 'transactions', cursor: null } });
+    await r.store.recovery!.finishRecovery({ ...old, status: 'failed', finishedAt: hour(2).toISOString(), reason: 'incomplete' });
+    await r.run(3); // ends the old window
+    await r.run(4);
+    expect(r.granted).toContain('txn_later');
+  });
+});
