@@ -317,13 +317,16 @@ export type BillingFromEnvOptions = Omit<ReadBillingEnvOptions, 'requiredPrices'
 
 /**
  * Whether a broken billing config must refuse paid operations (since v0.9.2: on by default in production).
- * `BILLING_ENFORCE=1` turns it on anywhere, `BILLING_ENFORCE=0` off; otherwise it is on when `PADDLE_ENV=production`,
- * so a mistyped variable in production never makes every paid feature free.
+ * `BILLING_ENFORCE=1` turns it on anywhere, `BILLING_ENFORCE=0` off. Otherwise it is off only while billing is not set
+ * up at all, or is plainly a sandbox: `PADDLE_ENV` unset or exactly `sandbox`, and no live credential. PADDLE_ENV can be
+ * the mistyped variable itself (`Production`, `prod`), and that must never make every paid feature free.
  */
 function enforcedBy(env: Record<string, string | undefined>): boolean {
   if (env.BILLING_ENFORCE === '1') return true;
   if (env.BILLING_ENFORCE === '0') return false;
-  return env.PADDLE_ENV === 'production';
+  if (!WATCHED.some((name) => env[name])) return false;
+  return (!!env.PADDLE_ENV && env.PADDLE_ENV !== 'sandbox')
+    || !!env.NEXT_PUBLIC_PADDLE_CLIENT_TOKEN?.trim().startsWith('live_') || !!env.PADDLE_API_KEY?.trim().startsWith('pdl_live_');
 }
 
 /**
@@ -343,7 +346,7 @@ export function billingFromEnv(
   problems: string[];
   /**
    * Since v0.8.0, read even when the rest of the env is broken: on with BILLING_ENFORCE=1, off with BILLING_ENFORCE=0,
-   * otherwise on when PADDLE_ENV=production (since v0.9.2). With `billing` null and
+   * otherwise on unless the env is plainly a sandbox or billing is not set up (see `enforcedBy`). With `billing` null and
    * `enforce` true, paid operations must be refused, never served free: a broken config never unlocks them.
    */
   enforce: boolean;

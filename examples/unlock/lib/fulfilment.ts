@@ -15,7 +15,7 @@ export function unlockActions(productOf: (priceId: string) => string | null): Fu
       await q.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`unlock:${f.userId}`]);
       if ((await q.query('SELECT 1 FROM unlock_grants WHERE user_id = $1 LIMIT 1', [f.userId])).rows.length > 0) return { declined: 'already_unlocked' };
       await q.query('INSERT INTO unlock_grants (transaction_id, user_id) VALUES ($1, $2) ON CONFLICT (transaction_id) DO NOTHING', [f.transactionId, f.userId]);
-      await enqueue(q, { id: `${f.transactionId}:receipt`, kind: 'receipt', payload: { userId: f.userId } });
+      await enqueue(q, { id: `${f.transactionId}:delivery`, kind: 'delivery', payload: { userId: f.userId } });
     },
     async revoke(q, f) {
       await q.query('DELETE FROM unlock_grants WHERE transaction_id = $1', [f.transactionId]);

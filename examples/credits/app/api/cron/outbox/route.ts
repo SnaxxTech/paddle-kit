@@ -1,4 +1,4 @@
-// Hourly (vercel.json, with recovery: one database wake-up), the backstop for a receipt whose send right after the
+// Hourly (vercel.json, with recovery: one database wake-up), the backstop for an email whose send right after the
 // payment failed. Bounded: at most 50 items, no new claim after 20 s, inside the route's 30 s.
 import { createOutboxRoute } from 'paddle-kit/fulfil';
 import { sendOutbox } from '../../../../lib/outbox';
